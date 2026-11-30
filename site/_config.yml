@@ -1,0 +1,40 @@
+title: Michael Park
+locale: en-US
+description: from Shower Thoughts to Ruminations
+url: https://mpark.github.io
+logo: https://mpark.github.io/images/profile.jpg
+remote_theme: mmistakes/so-simple-theme@0128355ab62c20740a17775ee1df5382db472cb3
+google_fonts:
+- name: Source Sans Pro
+  weights: 400,400i,700,700i
+- name: Lora
+  weights: 400,400i,700,700i
+twitter:
+  username: mcypark
+author:
+  name: Michael Park
+  twitter: mcypark
+footer_links:
+- title: Feed
+  url: https://mpark.github.io/feed.xml
+  icon: fas fa-rss-square
+- title: Twitter
+  url: https://twitter.com/mcypark
+  icon: fab fa-twitter-square
+- title: Facebook
+  url: https://facebook.com/mcypark
+  icon: fab fa-facebook-square
+- title: LinkedIn
+  url: https://linkedin.com/in/mcypark
+  icon: fab fa-linkedin
+- title: StackExchange
+  url: https://stackoverflow.com/users/2968284/mpark
+  icon: fab fa-stack-exchange
+- title: GitHub
+  url: https://github.com/mpark
+  icon: fab fa-github-square
+baseurl: "/wg21-papers"
+plugins:
+- jekyll-seo-tag
+liquid:
+  error_mode: strict
