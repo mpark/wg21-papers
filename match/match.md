@@ -49,11 +49,14 @@ highlighting:
   - The restriction on non-trivial moves does not apply to guarded match test
     expressions. It still applies to guarded match-selection cases. Pattern
     conditions continue to allow non-trivial moves.
-  - Match cases have source-order priority, but matching operations may be
-    reordered and equivalent occurrences may be coalesced. Their results may
-    be reused after guard evaluation.
+  - Clarify that guards are evaluated before matching operations needed only
+    by later cases. Equivalent operations can be shared across guard
+    evaluation, even when omitting repeated evaluations changes observable
+    side effects.
   - Variant's `alternative_traits` discriminator now converts to `size_t`,
     making it usable as a `switch` condition while keeping `.index<I>`.
+  - `alternative_info` preserves the supplied reflection. Value labels are
+    canonicalized when the protocol is used.
   - Consolidate on *pattern viability* rather than alternating between
     viability and applicability. Viability is distinct from runtime matching,
     usefulness, and the validity of selected initialization.
@@ -2288,10 +2291,13 @@ describes state `I`. Its `info` is one of:
 
 - null, for a state with no advertised type or value;
 - a reflected type, for a projectable state; or
-- a reflected constant value, for a state with a value label.
+- a reflection for which `meta::constant_of(info)` can be evaluated as a
+  constant expression, for a state with a value label.
 
-The `alternative_info` constructor canonicalizes the reflected constant's type
-and value. [Advertised Values] describes how a value pattern uses that label.
+The `alternative_info` constructor stores the supplied reflection. A value
+label is identified by the type and value obtained from `meta::constant_of(info)`,
+not by the declaration it reflects. [Advertised Values] describes how a value
+pattern uses that label.
 
 A state is projectable if and only if its `info` reflects a type, including
 `void`. It requires a compatible projection and must have `empty == false`.
@@ -3134,10 +3140,27 @@ therefore not subject to the guarded-move restriction.
 
 ### Matching Operation Order and Reuse
 
-Source-order case priority does not prescribe one sequence of matching
-operations. Their relative order is unspecified except where a pattern imposes
-an order. For an alternative pattern, its state or cast result is tested
-before projection. The projection is then matched against the nested pattern.
+Within a pattern, the relative order of matching operations is unspecified
+except where the pattern imposes an order. For example, in the decomposition
+pattern `[1, 2]`, it is unspecified whether `1` or `2` is matched first. For an
+alternative pattern, its state or cast result is tested before projection.
+
+Matching operations needed only by later cases are not evaluated until earlier
+cases have been ruled out. Results already obtained while testing an earlier
+case may be reused after guard evaluation.
+
+For a tuple-like `item`:
+
+```cpp
+return match (item) {
+  case _ if (cond) => 0;
+  case [0] => 1;
+  case _ => 0;
+};
+```
+
+If `cond` is `true`, the first case returns `0` without calling the
+getter, even if it would throw. Otherwise, `get<0>()` is needed to test `[0]`.
 
 The following matching operations can be shared:
 
@@ -3148,57 +3171,47 @@ The following matching operations can be shared:
 - built-in comparisons used by value patterns that require no user-defined
   conversion.
 
-Two occurrences are equivalent when they apply the same operation, including
-the same state or type arguments, to the same subject or projection result.
-An implementation can evaluate them separately or reuse one occurrence's
-materialized result for others.
+Predicate invocations and value comparisons that call a user-defined operator
+or conversion function are not shareable. Each source occurrence is evaluated
+separately when needed.
+
+Two occurrences are equivalent when they apply the same operation, with the
+same state or type arguments, to the same subject or projection result. An
+implementation can evaluate them separately or share a saved result.
 
 As with copy elision in [class.copy.elision], reuse is permitted even when
-omitting another evaluation changes observable side effects. When its result
-is not shared, a source occurrence is evaluated at most once.
+omitting an evaluation changes observable side effects. A source occurrence
+whose result is not shared is evaluated at most once. The number of evaluations
+is unspecified within these bounds.
 
-User-provided matching operations must remain valid when their source
-occurrences are evaluated separately. In particular, evaluating an operation
-cannot consume state needed by a later occurrence. Such operations can
-otherwise have side effects. Within the bounds above, the number of their
-evaluations is unspecified.
+User-provided matching operations can have side effects, but must remain valid
+when each source occurrence is evaluated separately. An evaluation cannot
+consume state needed by a later occurrence.
 
-A materialized result saved for reuse remains alive through its last use.
-This does not extend the lifetime of an object to which the result refers.
+A saved result remains alive through its last use. This does not extend the
+lifetime of an object to which the result refers.
 
 Distinct built-in value comparisons on one subject can be combined into one
-multiway test even though they are not equivalent occurrences.
+multiway test, provided this respects the ordering and reuse rules above.
 
-A matching operation for a later case can be performed before an earlier
-case's guard. For example:
+For example:
 
 ```cpp
-void guard_side_effect(int value) {
-  auto bad_guard = [&value] { value = 3; return false; };
-  match (value) {
-    case 1 => one();
-    case 2 if (bad_guard()) => two();
-    case 3 => three();
-    case _ => other();
-  }
+match (item) {
+  case [1] if (guard()) => one();
+  case [2] => two();
+  case _ => other();
 }
 ```
 
-If `value` is initially `2`, an implementation may first use a `switch` to
-dispatch among `1`, `2`, and `3`, and then evaluate `bad_guard`. The assignment
-to `3` does not revise that earlier dispatch, so this evaluation calls
-`other()`. Another permitted evaluation tests the pattern `3` after the guard
-and calls `three()`. Either handler may therefore be called when a guard
-modifies data examined by a later pattern.
+If `get<0>()` returns an `int` by value, an implementation can save the result
+for both patterns and use a `switch`. When the saved value is `1` and the guard
+fails, the switch calls `other()`, even if the guard modifies `item`.
 
-Predicate invocations and value comparisons that call a user-defined operator
-or conversion function are not shareable. Each source occurrence is evaluated
-separately when its case is considered. Named declaration initializations and
-guards occur once, and only after their case's complete pattern matches.
-
-A failed guard does not require discarding a saved result or repeating a
-matching operation. If user code invalidates an object referred to by a
-saved projection, using that projection later has the usual C++ consequences.
+If the getter instead returns an `int&`, saving the reference does not save
+the integer's value. The comparison with `2` after a failed guard reads its
+value at that point. A `switch` must preserve this behavior. The as-if rule
+still permits reordering when it preserves observable behavior.
 
 ### Unmatched Residual Execution
 
@@ -4545,8 +4558,9 @@ The emitter currently handles the resulting plan as follows:
 | Compatible unguarded case instantiations | Share the handler and merge reference bindings of the same type using PHIs |
 | Remaining tests and declarations | Emit the remaining candidates in source order |
 
-Guard evaluation and reuse follow [Case Selection and Initialization] and
-[Matching Operation Order and Reuse]. The frontend emits the dispatch directly,
+The rules for guard evaluation and reuse are described in
+[Case Selection and Initialization] and [Matching Operation Order and Reuse].
+The frontend emits the dispatch directly,
 rather than obtaining it by inlining `std::visit`. Library-defined
 discriminators and projections can still require inlining for efficient code.
 
