@@ -10,7 +10,7 @@ toc: true
 toc-depth: 4
 highlighting:
   keywords:
-    cpp: ["match", "let", "inspect", "do_return", "is", "as"]
+    cpp: ["match", "let", "inspect", "do_return", "is", "as", "post", "pre"]
 ---
 
 # Revision History {- .collapsed}
@@ -4584,15 +4584,202 @@ earlier alternative selection, while its projected reference is created only
 inside a particular dominated branch. The prototype therefore distinguishes
 cache identity for discriminators from cache identity for selected projections.
 
-# Wording Status
+# Proposed Wording
 
-The wording in [@P2688R5] describes the R5 design and is not reproduced here.
-The grammar and semantic rules in this paper serve as its design
-specification. Complete wording remains to be written.
+## [lex]{.sref} {- .unlisted}
 
-The intended wording work includes the lexical treatment of `=>`, match
-selection statements and expressions, pattern grammar and semantics, scope,
-dependence, constant evaluation, and the `alternative_traits` library protocol.
+### [lex.operators]{.sref} {- .unlisted}
+
+Add to [lex.operators]/1:
+
+::: wording
+
+> 1. The lexical representation of C++ programs includes a number of
+> preprocessing tokens that are used in the syntax of the preprocessor or are
+> converted into tokens for operators and punctuators:
+> 
+> ```diff
+> $preprocessing-op-or-punc$:
+>     $preprocessing-operator$
+>     $operator-or-punctuator$
+> 
+> $preprocessing-operator$: one of
+>     #        ##       %:       %:%:
+> 
+> $operator-or-punctuator$: one of
+>     {        }        [        ]        (        )        [:       :]
+>     <:       :>       <%       %>       ;        :        ...
+>     ?        ::       .        .*       ->       ->*      ^^       ~
+>     !        +        -        *        /        %        ^        &        |
+>     =        +=       -=       *=       /=       %=       ^=       &=       |=
+>     ==       !=       <        >        <=       >=       <=>      &&       ||
+>     <<       >>       <<=      >>=      @[=>]{.add}@       ++       --       ,        
+>     and      or       xor      not      bitand   bitor    compl
+>     and_eq   or_eq    xor_eq   not_eq
+> ```
+
+:::
+
+### [lex.name]{.sref} {- .unlisted}
+
+Add to [lex.name]/2, Table 4:
+
+::: wording
+
+> 2. The identifiers in Table 4 have a special meaning when appearing in
+> a certain context. When referred to in the grammar, these identifiers are used
+> explicitly rather than using the *identifier* grammar production. Unless otherwise
+> specified, any ambiguity as to whether a given *identifier* has a special meaning
+> is resolved to interpret the token as a regular *identifier*.
+>
+> : Table 4: Identifiers with special meaning [tab:lex.name.special]{.sref}
+>
+> -------  --------  --------  ----------  ------  -----  ---------------
+> `final`  `import`  `module`  `override`  `post`  `pre`  [`match`]{.add}
+> -------  --------  --------  ----------  ------  -----  ---------------
+
+:::
+
+## [basic]{.sref} {- .unlisted}
+
+## [expr]{.sref} {- .unlisted}
+
+### [expr.prim.grammar]{.sref} {- .unlisted}
+
+Add to [expr.prim.grammar]:
+
+> ```diff
+>   $primary-expression$:
+>       $literal$
+>       this
+>       ( $expression$ )
+>       $id-expression$
+>       $lambda-expression$
+>       $fold-expression$
+>       $requires-expression$
+>       $splice-expression$
+> +     $match-expression$
+> ```
+
+::: add
+
+### 7.7 Pattern matching [expr.match] {- .unlisted}
+
+#### 7.7.1 General [expr.match.general] {- .unlisted}
+
+```
+$match-subject-list$:
+    $assignment-expression$ ...$~opt~$
+    $match-subject-list$ , $assignment-expression$ ...$~opt~$
+
+$match-preamble-declaration-seq$:
+    $match-preamble-declaration$
+    $match-preamble-declaration-seq$ $match-preamble-declaration$
+
+$match-preamble-declaration$:
+    $using-declaration$
+    $using-enum-declaration$
+    $using-directive$
+    $alias-declaration$
+    $namespace-alias-definition$
+    $static_assert-declaration$
+
+$match-case-head$:
+    $attribute-specifier-seq~opt~$ case $pattern$ $match-case-guard~opt~$
+
+$match-case-guard$:
+    if ( $init-statement~opt~$ $condition$ )
+```
+
+```
+$match-expression$:
+    $match-selection-expression$
+    $match-test-expression$
+
+$match-selection-expression$:
+    match constexpr$~opt~$ ( $match-subject-list$ ) $trailing-return-type~opt~$ {
+        $match-preamble-declaration-seq~opt~$
+        $match-selection-expr-case-seq$
+    }
+
+$match-selection-expr-case-seq$:
+    $match-selection-expr-case$
+    $match-selection-expr-case-seq$ $match-selection-expr-case$
+
+$match-selection-expr-case$:
+    $match-case-head$ => $match-selection-expr-handler$
+
+$match-selection-expr-handler$:
+    $expr-or-braced-init-list~opt~$ ; 
+    $jump-statement$                  
+    ! return $expression$ ;           
+    $static_assert-declaration$       
+
+$match-test-expression$:
+    match ( $match-subject-list$ , case $pattern$ $match-case-guard~opt~$ )
+```
+
+#### 7.7.2 Subject [expr.match.subject] {- .unlisted}
+
+#### 7.7.3 Patterns [expr.pattern] {- .unlisted}
+
+```
+$pattern$:
+    $or-pattern$
+
+$or-pattern$:
+    $primary-pattern$
+    $or-pattern$ || $primary-pattern$
+
+$primary-pattern$:
+    _
+    $inclusive-or-expression$
+    ( $pattern$ )
+    $declaration-pattern$
+    $decomposition-pattern$
+    $alternative-pattern$
+
+$declaration-pattern$:
+    $attribute-specifier-seq~opt~$ $decl-specifier-seq$ $declarator$
+    $attribute-specifier-seq~opt~$ $decl-specifier-seq$ $abstract-declarator~opt~$
+    $structured-binding-declaration$
+
+$decomposition-pattern$:
+    [ $decomposition-element-list~opt~$ ]
+
+$decomposition-element-list$:
+    $decomposition-element$
+    $decomposition-element-list$ , $decomposition-element$
+
+$decomposition-element$:
+    $pattern$
+    ...
+    $inclusive-or-expression$ ...
+
+$alternative-pattern$:
+    { $pattern$ }
+    { $type-id$ : $pattern$ }
+    { $type-constraint$ : $pattern$ }
+    { $named-selector$ : $pattern$ }
+    { $named-selector$ }
+    { }
+
+$named-selector$:
+    . $identifier$
+    . $simple-template-id$
+```
+
+::: wording
+
+#. A *declaration-pattern* whose *declarator-id* contains an ellipsis or whose *abstract-declarator*
+   is an *abstract-pack-declarator* shall appear as the entire pattern of a *decomposition-element*.
+
+:::
+
+:::
+
+## [stmt]{.sref} {- .unlisted}
+
 
 # Appendix A: Four-Way Comparison Tables {#comparison-tables}
 
