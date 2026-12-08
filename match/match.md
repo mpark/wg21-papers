@@ -10,7 +10,7 @@ toc: true
 toc-depth: 4
 highlighting:
   keywords:
-    cpp: ["match", "let", "inspect", "do_return", "post", "pre"]
+    cpp: ["match", "let", "inspect", "post", "pre"]
 ---
 
 # Revision History {- .collapsed}
@@ -1004,7 +1004,7 @@ block that yields a value:
 return match (var) -> int {
   case { int x } => do {
     log(x);
-    do_return x;
+    do return x;
   };
   case _ => -1;
 };
