@@ -10,7 +10,7 @@ toc: true
 toc-depth: 4
 highlighting:
   keywords:
-    cpp: ["match", "let", "inspect", "do_return", "is", "as", "post", "pre"]
+    cpp: ["match", "let", "inspect", "do_return", "post", "pre"]
 ---
 
 # Revision History {- .collapsed}
@@ -3384,42 +3384,137 @@ a separate `is` expression.
 
 ### Why not `switch`?
 
-A viable alternative would extend `switch` with pattern cases rather than add
-a new `match` construct:
+This paper proposes using `match` as a contextual keyword for pattern matching.
+Some other languages however, C# and Java in particular, extended their existing
+"traditional" `switch` with pattern matching capabilities rather than
+introducing a new construct such as `match`. So why don't we do the same?
 
-```cpp {.not_proposed}
-switch (result) {
-  case { int value } => use(value);
-  case { std::string error } => report(error);
-}
-```
+Let's start with a couple of surface-level reasons:
 
-This would not be a small generalization of existing case labels. A `switch`
-is a statement whose condition is converted to an integral or enumeration
-type, including the promotions required by `switch`. Its cases are
-control-flow labels. They can be stacked, execution can fall through, and an
-unlabelled `break` targets the `switch`. A `switch` need not be exhaustive.
-Existing programs depend on these properties.
+> **Boolean single pattern match syntax**: For the `match($S$, case $P$)` form
+> proposed in this paper, Java reuses its existing `instanceof`{.java} and C#
+> reuses its existing `is`{.csharp} operator. We don't have anything similar
+> in C++ to reuse. `match` serves dual-purpose as proposed in this paper, and
+> reads fairly well. I believe this direction is better than (1) coming up with
+> a new word for the test or (2) using `switch` with dual-purpose,
+> as `switch($S$, case $P$)` is reads awkwardly at best.
 
-A match selection can be a statement or expression and does not require its
-subject to be converted to an integral type. Pattern declarations initialize
-only after their patterns match. Handlers do not fall through, and jumps
-cannot enter a handler without matching its pattern. A match selection must
-be exhaustive, and implementations should warn about redundant cases.
+> **`match` enables reclaiming `break`**: As proposed, within `match`, the use of
+> `break` and `continue` both apply to the applicable surrounding construct
+> (e.g. `for`). This is a nice improvement over extending `switch`, where one
+> may write code such as `case State::Stop => break;` inside of a `for` loop.
+> If `switch` were extended for pattern matching instead, `break` would/should
+> likely break out of the `switch`, while `continue` would continue to apply to
+> the applicable surrounding construct.
 
-An arrow form could select the new semantics and prohibit mixing with old
-case labels. That would keep existing code working, but `switch` would then
-have two meanings. The reader would need to inspect the body to know which
-one is being used. A separate `match` introducer makes the distinction apparent
-at the start and leaves existing `switch` semantics unchanged.
+For the `switch` expression and statement, we will explore extending
+the `switch (x)` syntax. This is the path that C# and Java both took.
 
-Multiple subjects provide a separate compatibility problem. `switch (a, b)`
-already contains a comma expression and switches on `b`. Reinterpreting it as
-a product of two subjects would change existing programs. `match (a, b)` has
-that meaning without ambiguity.
+::: note
+While options such as `switch [x]` (using brackets, as proposed in [@P2940R0])
+and `switch {x}` (using braces) are more straightforward, the foreignness of
+the syntax I believe make them worse options than `match (x)`.
+:::
 
-`switch` remains the appropriate construct for its existing use cases. An
-implementation is free to lower suitable value patterns to a `switch`.
+**Subject handling**: Given `switch ($subject$)`, if the value of *subject* is
+of class type, it goes through contextual implicit conversion to an integral or
+enumeration type, followed by any integral promotions ([stmt.switch]/2),
+regardless of `case` labels. If *subject* is an lvalue, the conversion may
+produce a temporary, and the `switch` would operate on the temporary instead of
+the original object. Alternatively, if *subject* is a temporary, the lifetime of
+the temporary ends at the end of the full-expression, before `switch` executes.
+
+For pattern matching, ideally we want to match the subject **directly** rather
+than having it go through any implicit conversions, and also keep the lifetime
+of the subject maintained until the end of the statement (since we may create
+references into it with patterns).
+
+Java does not perform any conversion or promotion on the subject. C# does
+perform conversions on the subject, but only considers user-defined conversions.
+This can be disabled by casting the subject to `object`{.csharp}. Neither
+language has the lifetime concerns C++ does.
+
+A Java-like approach is simply not possible due to existing `switch` semantics.
+A C#-like approach would be to "always convert/promote the subject if
+possible, and leave it alone otherwise". This does not seem all that feasible
+nor attractive, since C++ `switch` considers standard conversions as well.
+This would mean switching on a `char`, and matching with `case auto x` would
+bind against a converted `int`, rather than `char`. This seems bad enough to
+stop here. My conclusion from this is that supporting `case $expression$:` and
+`case $pattern$:` (both colons) is infeasible.
+
+Let's continue, but with a design that uses `case $pattern$ =>` (arrow).
+Like Java, mixing would not be allowed.
+
+The viable strategy may be to **defer** adding the implicit conversions and
+promotions as well as temporary cleanup to the *subject* AST node until either
+a `case $expression$:` is encountered or the `switch` ends without encountering
+any cases (i.e. `switch ($subject$) {}` still performs the conversion).
+
+::: note
+Determining the flavor of `switch` by looking ahead to find the `:` or `=>`
+would require arbitrary lookahead. Traditional `switch` holds an unstructured
+*statement* with `case` labels inside it, while the pattern matching version
+allows a *preamble* where an arbitrary number of `using` declarations
+(for example) can appear before the first `case`.
+:::
+
+After seeing `switch ($subject$) {`, an implementation would try to parse it
+as a pattern matching `switch`. Once it encounters anything that does not fit,
+it would continue to parse the rest as a regular *compound statement*.
+This strategy could enable a version of `switch` with `case $pattern$ =>` to
+not convert/promote the subject, and keep the subject alive until the end of
+the statement.
+
+While this seems likely feasible technically, this also seems like quite
+a large **semantic difference** that hinges on `:` or `=>` inside of `switch`.
+
+**Multiple subjects**: `switch (a, b)` currently contains a comma expression and
+switches on `b`. Thus, matching on multiple subjects proposed as `match (a, b)`
+would need to be spelled something else. Perhaps something like
+`switch ({a, b})`, which is certainly not a blocker. Minor concern for how often
+folks will intuitively reach for `switch (a, b)` and be surprised.
+
+**Case labels**: Given `case $expression$:` and `case $pattern$ =>` both inside
+a `switch`, upon encountering `case`, we don't actually know whether to parse
+what comes next as an *expression* or a *pattern*. While *expression* is
+generally allowed in a *pattern*, there are some differences.
+
+Some examples are:
+
+1. `case _:` refers to an existing `_` vs `case _ =>` which is a wildcard
+   pattern.
+2. `case 0 || 1:` is a logical-or expression vs `case 0 || 1 =>` which is
+   an or-pattern that matches `0` or `1`.
+3. `case T (&x)[2]:` is an expression that casts `&x` to `T` and indexes into
+   it with `2` vs `case T (&x)[2] =>` is a declaration of a reference to array.
+
+There are a couple of approaches to resolve these issues:
+
+a. lookahead upon encountering `case` to find `:` or `=>` to determine which
+   syntax to parse, or
+b. modify the pattern grammar such that **all** expressions are **always**
+   expressions.
+
+The most challenging alternative pattern grammar to find I believe is (2).
+For (1), we could use `default =>` at the top-level and keep `case _ =>`
+referring to an existing `_`. For (3), we could restrict to `case type x` form
+of declaration, and require `using A = T [2];` for `case A& x` to mean
+a reference to an array.
+
+For (2), Java only supports or-pattern at the top-level using `case A, B ->`
+syntax, and C# uses `or` which is a different token from `||`. We don't have
+the luxury of C#, and while restricting or-patterns to top-level is feasible,
+it's rather restrictive. Rust for example started out only supporting top-level
+or-pattern, but ended up adding support for general or-pattern later.
+
+**Conclusion**: While I believe that a dual-mode `switch` is feasible,
+I'm not convinced that it is less complex than a contextual `match` keyword.
+Implementation and semantic complexity aside, `switch` still does not offer
+a satisfying spelling for the boolean single pattern syntax, and being able to
+use `break` naturally is a plus for `match`.
+
+In the end, this paper still pursues the direction of a contextual `match`.
 
 ## Handler and Case Syntax
 
